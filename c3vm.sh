@@ -99,9 +99,8 @@ Usage: c3vm install [<version>] [<flags>]
 
  The 'install' subcommand allows you to install a certain version of the c3c
  compiler on your system. Without a version or flags, it installs the latest
- release from GitHub (default from the 'c3lang/c3c' repository). This is not
- the prerelease, for that you need to specify 'latest-prerelease' as version.
- You can see the available versions with 'c3vm list --available'.
+ release from GitHub (default from the 'c3lang/c3c' repository) (not
+ prerelease). You can see the available versions with 'c3vm list --available'.
  After installing the version, it will enable it on your system.
 
  Flags for prebuilt versions:
@@ -180,11 +179,8 @@ Usage: c3vm update [<flags>]
  The 'update' subcommand is used to update the current active version.
 
  For prebuilt versions, it will check the newest release on GitHub, and if you
- have not downloaded that yet, it will. When using the latest-prerelease, it will
- always reinstall the latest prerelease, as there is no (easy?) way of checking
- if the currently installed prerelease is older then the latest one on GitHub.
- When a new version gets downloaded, you can choose to not enable it by using the
- '--dont-enable' flag.
+ have not downloaded that yet, it will. When a new version gets downloaded, you
+ can choose to not enable it by using the '--dont-enable' flag.
 
  Flags for prebuilt:
     --dont-enable           Do not enable (symlink) the installed version
@@ -275,7 +271,6 @@ CD_HELP
 dir_compilers="${XDG_DATA_HOME:-$HOME/.local/share}/c3vm"
 dir_prebuilt="${dir_compilers}/prebuilt"
 dir_prebuilt_releases="${dir_compilers}/prebuilt/releases"
-dir_prebuilt_prereleases="${dir_compilers}/prebuilt/prereleases"
 dir_from_source="${dir_compilers}/from_source"
 dir_from_source_remote="${dir_compilers}/from_source/remote"
 dir_from_source_local="${dir_compilers}/from_source/local"
@@ -343,7 +338,6 @@ function ensure_directories() {
 		"${dir_compilers}"
 		"${dir_prebuilt}"
 		"${dir_prebuilt_releases}"
-		"${dir_prebuilt_prereleases}"
 		"${dir_from_source}"
 		"${dir_from_source_remote}"
 		"${dir_from_source_local}"
@@ -492,17 +486,14 @@ function check_valid_version() {
 		echo "Versions below v0.6.0 are not supported (asked for '${1}')" >&2
 		exit "$EXIT_UNSUPPORTED_VERSION"
 	fi
-	if [[ "$1" =~ ^latest([-_]prerelease.*)?$ ]]; then
-		if [[ "$1" == "latest_prerelease"* ]]; then
-			return_check_valid_version="${1/_/-}"
-		else
-			return_check_valid_version="$1"
-		fi
-		return
+	if [[ "$1" == *"prerelease"* ]]; then
+		echo "Installing prereleases is currently not supported by c3vm. Instead you can"
+		echo "build from source (c3vm install --from-source) and update this version."
+		exit "$EXIT_UNSUPPORTED_VERSION"
 	fi
 	if ! [[ "$1" =~ ^v?[0-9]\.[0-9]+\.[0-9]+(-debug)?$ ]]; then
 		echo "Tried to use '$1' as version, but does not match the version-regex." >&2
-		echo "A valid version is of the form (v)?<num>.<num>.<num>(-debug)? or latest(-prerelease)?" >&2
+		echo "A valid version is of the form (v)?<num>.<num>.<num>(-debug)?" >&2
 		exit "$EXIT_INVALID_VERSION"
 	fi
 	if [[ "$1" == "v"* ]]; then
@@ -1199,49 +1190,24 @@ function c3vm_list_installed() {
 	# on most systems, so we do some manual work.
 	if [[ "$plain" == "false" ]]; then
 		echo "Prebuilt:"
-		echo "├── Prereleases:"
 	fi
 
-	# First gather so we know how many so we can use different prefix for the last
-	local prereleases=()
-	for prerelease in "${dir_prebuilt_prereleases}/"*; do
-		# Catch when there is nothing in 'prereleases/'
-		if [[ "$prerelease" != *"/*" ]]; then
-			prereleases+=( "$( basename "${prerelease}")" )
-		fi
-	done
-
-	# Print the prereleases
-	for index in "${!prereleases[@]}"; do
-		if [[ "$plain" == "true" ]]; then
-			echo "${prereleases[$index]}"
-		elif (( index < ${#prereleases[@]} - 1 )); then
-			echo "│   ├── ${prereleases[$index]}"
-		else
-			echo "│   └── ${prereleases[$index]}"
-		fi
-	done
-
-	if [[ "$plain" == "false" ]]; then
-		echo "└── Releases"
-	fi
-
-	# Now the same for releases
 	local releases=()
-	for release in "${dir_prebuilt_releases}/"*; do
-		if [[ "$release" != *"/*" ]]; then
-			releases+=( "$( basename "${release}")" )
-		fi
-	done
+	while IFS= read -r -d '' release; do
+		releases+=( "$(basename "$release")" )
+	done < <(
+		find "${dir_prebuilt_releases}" -mindepth 1 -maxdepth 1 -type d -print0 \
+			| sort --zero-terminated --version-sort
+	)
 
 	# Print the releases
 	for index in "${!releases[@]}"; do
 		if [[ "$plain" == "true" ]]; then
 			echo "${releases[$index]}"
 		elif (( index < ${#releases[@]} - 1 )); then
-			echo "    ├── ${releases[$index]}"
+			echo "├── ${releases[$index]}"
 		else
-			echo "    └── ${releases[$index]}"
+			echo "└── ${releases[$index]}"
 		fi
 	done
 
@@ -1262,7 +1228,7 @@ function get_available_versions() {
 	log_verbose "Getting the available version from GitHub..."
 	curl -s "https://api.github.com/repos/${remote}/releases" |
 		jq -r ".[].tag_name" |
-		grep "^\(v[0-9]\+\(\.[0-9]\+\)\{2\}\|latest-prerelease\)$" |
+		grep "^v[0-9]\+\(\.[0-9]\+\)\{2\}$" |
 		grep -v "v0.5.*"
 }
 
@@ -1344,28 +1310,11 @@ function determine_download_release() {
 
 return_determine_directory=""
 function determine_directory_prebuilt() {
-	# HACK:
-	# this solves an issue I had with 'c3vm use latest-prerelease_xxx'
-	# not sure if this is the proper solution o.O
-	if [[ "$1" == "use" && "$version" == "latest-prerelease"* ]]; then
-		for directory in "${dir_prebuilt_prereleases}/${version}"*; do
-			if [[ "$return_determine_directory" ]]; then
-				echo "Found multiple preleases matching '${version}'" >&2
-				exit "$EXIT_INSTALL_UNKNOWN_VERSION"
-			fi
-			return_determine_directory="${directory}"
-		done
-		return
-	fi
-
 	[[ "$1" != "use" ]] && determine_download_release
 
 	local result
 
 	case "${version}" in
-		latest-prerelease)
-			result="${dir_prebuilt_prereleases}/latest-prerelease_" # Leave open
-			;;
 		v*)
 			result="${dir_prebuilt_releases}/${version}"
 			;;
@@ -1486,18 +1435,6 @@ function executies() {
 function download_known_release() {
 	determine_directory_prebuilt "download"
 	local output_dir="${return_determine_directory}"
-
-	if [[ "$output_dir" == *"latest-prerelease_" ]]; then
-		local current_date
-		current_date="$(date +%Y%m%d_%H%S)" # Unique per second
-		log_verbose "Setting version to 'latest-prerelease_${current_date}'"
-		output_dir="${output_dir}${current_date}"
-	elif [[ "$output_dir" == *"latest-prerelease_-debug" ]]; then
-		local current_date
-		current_date="$(date +%Y%m%d_%H%S)" # Unique per second
-		log_verbose "Setting version to 'latest-prerelease_${current_date}-debug'"
-		output_dir="${output_dir%-debug}${current_date}-debug"
-	fi
 
 	# Determine the name of the file to download
 	local asset_name="c3-${operating_system}"
@@ -2030,9 +1967,6 @@ function update_prebuilt() {
 	if [[ "$current_active" == *"-debug" ]]; then
 		debug_version="true"
 	fi
-	if [[ "$current_active" == "latest-prerelease"* ]]; then
-		version="latest-prerelease"
-	fi
 	# Else leave version on default so it will pick out the latest release
 
 	download_known_release
@@ -2119,7 +2053,7 @@ function c3vm_remove_prebuilt() {
 
 	local release
 
-	for release_dir in "${dir_prebuilt_releases}/"* "${dir_prebuilt_prereleases}/"*; do
+	for release_dir in "${dir_prebuilt_releases}/"*; do
 		release="$(basename "$release_dir")"
 		if [[ "$release" == "*" ]]; then continue; fi # Empty dir
 
