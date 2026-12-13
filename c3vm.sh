@@ -958,7 +958,7 @@ function actually_build_from_source() {
 	log_info "Building inside '${output_dir}'..."
 
 	local cmake_flags=(
-		-D CMAKE_BUILD_TYPE="${cmake_build_type}"
+		-DCMAKE_BUILD_TYPE="${cmake_build_type}"
 		-S "${source_dir}"
 		-B "${output_dir}"
 	)
@@ -991,11 +991,13 @@ function actually_build_from_source() {
 			exit "$EXIT_INSTALL_BUILD_FAILURE"
 		fi
 	else
+		echo "'cmake ${cmake_flags[*]}'"
 		if ! cmake "${cmake_flags[@]}"; then
 			echo "Failed to call CMake" >&2
 			exit "$EXIT_INSTALL_BUILD_FAILURE"
 		fi
 
+		echo "'make ${make_flags[*]}'"
 		if ! make "${make_flags[@]}"; then
 			echo "Failed to execute make" >&2
 			exit "$EXIT_INSTALL_BUILD_FAILURE"
@@ -1687,6 +1689,8 @@ function determine_git_build_dir() {
 	local git_dir="$1"
 
 	local build_dir="${git_dir}/build"
+
+	git -C "$git_dir" pull >/dev/null 2>&1
 
 	git_get_default_branch "${git_dir}"
 	local default_branch="${return_git_get_default_branch}"
