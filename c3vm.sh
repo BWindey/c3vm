@@ -310,6 +310,7 @@ EXIT_INSTALL_BUILD_DIR=48
 EXIT_INSTALL_NO_VALID_REMOTE=49
 EXIT_INSTALL_UNKNOWN_REV=50
 EXIT_INSTALL_BUILD_FAILURE=51
+EXIT_INSTALL_GIT_CHECKOUT_FAILED=52
 
 EXIT_ENABLE_BROKEN_SYMLINK=60
 EXIT_ENABLE_NO_VERSION_FOUND=61
@@ -1627,10 +1628,10 @@ function determine_git_build_dir() {
 
 	local build_dir="${git_dir}/build"
 
-	git -C "$git_dir" pull >/dev/null 2>&1
-
 	git_get_default_branch "${git_dir}"
 	local default_branch="${return_git_get_default_branch}"
+
+	git -C "$git_dir" fetch
 
 	# If not default branch, determine what to add before release/debug
 	if [[ "$from_rev" != "default" ]]; then
@@ -1655,9 +1656,15 @@ function determine_git_build_dir() {
 
 		if [[ "$verbose" == "true" ]]; then
 			echo -n "git: "
-			git -C "$git_dir" checkout "$from_rev"
+			if ! git -C "$git_dir" checkout "$from_rev"; then
+				echo "git checkout ${from_rev} failed"
+				exit $EXIT_INSTALL_GIT_CHECKOUT_FAILED
+			fi
 		else
-			git -C "$git_dir" checkout "$from_rev" >/dev/null 2>&1
+			if ! git -C "$git_dir" checkout "$from_rev" >/dev/null 2>&1; then
+				echo "git checkout ${from_rev} failed"
+				exit $EXIT_INSTALL_GIT_CHECKOUT_FAILED
+			fi
 		fi
 	else
 		build_dir="${build_dir}/"
