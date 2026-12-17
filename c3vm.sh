@@ -1628,7 +1628,7 @@ function determine_git_build_dir() {
 
 	local build_dir="${git_dir}/build"
 
-	git_get_default_branch "${git_dir}"
+	[[ "$subcommand" != "use" ]] && git_get_default_branch "${git_dir}"
 	local default_branch="${return_git_get_default_branch}"
 
 	git -C "$git_dir" fetch
